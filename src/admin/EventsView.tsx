@@ -54,7 +54,7 @@ type Audience = {
 const emptyForm = (defaultPrice: number) => ({
   title: '',
   description: '',
-  startsAt: toLocalInput(new Date(Date.now() + 3600 * 1000)),
+  startsAt: toLocalInput(new Date(Date.now() + 3600 * 1000).toISOString()),
   price: String(Math.round(defaultPrice / 100)),
 });
 
@@ -363,7 +363,7 @@ export function EventsView({ selectedId, onSelectEvent, onOpenStudio, onAuthLost
 
               <div className="row-wrap" style={{ marginBottom: 12 }}>
                 <button className="btn btn-primary" onClick={() => onOpenStudio(detail.id)} type="button"><Icon name="broadcast" size={15} /> Broadcast Studio</button>
-                <button className="btn btn-ghost" onClick={() => setEdit({ id: detail.id, title: detail.title, description: detail.description, startsAt: toLocalInput(new Date(detail.startsAt)), price: String(Math.round(detail.price / 100)) })} type="button"><Icon name="edit" size={15} /> Edit details</button>
+                <button className="btn btn-ghost" onClick={() => setEdit({ id: detail.id, title: detail.title, description: detail.description, startsAt: toLocalInput(detail.startsAt), price: String(Math.round(detail.price / 100)) })} type="button"><Icon name="edit" size={15} /> Edit details</button>
                 {detail.status === 'scheduled' ? <button className="btn btn-success" onClick={() => act(detail, 'start')} disabled={busy !== ''} type="button"><Icon name="play" size={15} /> Mark live</button> : null}
                 {detail.status === 'live' ? <button className="btn btn-ghost" onClick={() => act(detail, 'pause')} disabled={busy !== ''} type="button"><Icon name="pause" size={15} /> Pause</button> : null}
                 {detail.status === 'paused' ? <button className="btn btn-success" onClick={() => act(detail, 'resume')} disabled={busy !== ''} type="button"><Icon name="play" size={15} /> Resume</button> : null}

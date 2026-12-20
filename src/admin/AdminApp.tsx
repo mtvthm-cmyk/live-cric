@@ -271,7 +271,29 @@ function Shell({ status, onAuthLost }: { status: Status; onAuthLost: () => Promi
   const [studioEventId, setStudioEventId] = useState<string | null>(null);
   const [focusEventId, setFocusEventId] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [flags, setFlags] = useState({ paymentsConfigured: false, webhookConfigured: false });
   const toast = useToast();
+
+  const loadFlags = useCallback(async () => {
+    try {
+      const res = await api<{ payment?: { configured?: boolean; webhookConfigured?: boolean } }>('/api/admin/settings');
+      setFlags({
+        paymentsConfigured: Boolean(res.payment?.configured),
+        webhookConfigured: Boolean(res.payment?.webhookConfigured),
+      });
+    } catch {
+      /* flags stay at their last known value */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFlags();
+  }, [loadFlags]);
+
+  const reload = useCallback(async () => {
+    await onAuthLost();
+    await loadFlags();
+  }, [onAuthLost, loadFlags]);
 
   const meta = TABS.find((t) => t.id === tab) || TABS[0];
   const ownerEmail = status.owner?.email || 'owner';
@@ -355,7 +377,15 @@ function Shell({ status, onAuthLost }: { status: Status; onAuthLost: () => Promi
 
         <div className="content">
           {tab === 'overview' ? <Overview onOpenStudio={openStudio} onSelectEvent={manageEvent} onAuthLost={onAuthLost} /> : null}
-          {tab === 'events' ? <EventsView focusEventId={focusEventId} onOpenStudio={openStudio} onAuthLost={onAuthLost} /> : null}
+          {tab === 'events' ? (
+            <EventsView
+              selectedId={focusEventId}
+              onSelectEvent={setFocusEventId}
+              onOpenStudio={openStudio}
+              onAuthLost={onAuthLost}
+              paymentsConfigured={flags.paymentsConfigured}
+            />
+          ) : null}
           {tab === 'studio' ? (
             <Studio
               eventId={studioEventId}
@@ -365,7 +395,16 @@ function Shell({ status, onAuthLost }: { status: Status; onAuthLost: () => Promi
             />
           ) : null}
           {tab === 'transactions' ? <TransactionsView onAuthLost={onAuthLost} /> : null}
-          {tab === 'settings' ? <SettingsView onAuthLost={onAuthLost} onNeedEnroll={onAuthLost} /> : null}
+          {tab === 'settings' ? (
+            <SettingsView
+              owner={status.owner}
+              paymentsConfigured={flags.paymentsConfigured}
+              webhookConfigured={flags.webhookConfigured}
+              csrf={status.csrf}
+              onAuthLost={onAuthLost}
+              onOwnerChange={reload}
+            />
+          ) : null}
           {tab === 'audit' ? <AuditView onAuthLost={onAuthLost} /> : null}
         </div>
       </div>
