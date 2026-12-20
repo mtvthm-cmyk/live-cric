@@ -556,9 +556,9 @@ publicRouter.get('/events/:slug/watch-token', (req, res) => {
   res.json({ token, state: ev.status, quality: getSnapshot(ev.id).renditions });
 });
 
-publicRouter.get('/events/:slug/grant/:token', (req, res) => {
+function grantLinkRedeem(req, res) {
   const ev = findBySlug(req.params.slug);
-  if (!ev) return res.redirect('/');
+  if (!ev || ev.disabled || ev.archived) return res.redirect('/');
   const vid = ensureViewerId(req, res);
   const result = redeemGrantLink(req.params.token, vid);
   if (result.error) {
@@ -566,9 +566,13 @@ publicRouter.get('/events/:slug/grant/:token', (req, res) => {
   }
   audit('grant_link.redeemed', { eventId: ev.id, entitlementId: result.entitlement.id });
   res.redirect(`/e/${ev.slug}?granted=1`);
-});
+}
+
+// API variant (used by the viewer page) and the shareable site link the owner copies.
+publicRouter.get('/events/:slug/grant/:token', grantLinkRedeem);
 
 export function registerSiteRoutes(app) {
+  app.get('/e/:slug/grant/:token', grantLinkRedeem);
   app.get('/e/:slug/claim', paymentLinkClaim);
 }
 

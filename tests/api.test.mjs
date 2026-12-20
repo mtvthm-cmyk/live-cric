@@ -553,7 +553,8 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
     const res = await owner.json('GET', '/api/admin/overview');
     assert.equal(res.status, 200);
     assert.equal(res.data.paymentsConfigured, false, 'no fake payment success without keys');
-    assert.equal(res.data.totals.totalEvents, 2);
+    // Archived events are excluded from the active total; only the first event counts here.
+    assert.equal(res.data.totals.totalEvents, 1);
     assert.ok(Array.isArray(res.data.events));
   });
 
