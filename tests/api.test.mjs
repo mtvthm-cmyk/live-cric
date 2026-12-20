@@ -166,6 +166,7 @@ async function waitForHealth() {
 
 let server;
 let serverLog = '';
+let enrolledSecret = '';
 
 test.before(async () => {
   server = spawn(process.execPath, ['server/index.js'], {
@@ -243,12 +244,13 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
   await t.test('2FA enrollment is required before admin access', async () => {
     const blocked = await owner.json('GET', '/api/admin/overview');
     assert.equal(blocked.status, 403);
-    assert.equal(blocked.data.error, 'MFA_REQUIRED');
+    assert.equal(blocked.data.error, 'NEED_2FA_ENROLL');
 
     const setup = await owner.json('POST', '/api/auth/2fa/setup', {}, { 'X-CSRF': csrf });
     assert.equal(setup.status, 200, JSON.stringify(setup.data));
     assert.ok(setup.data.secret);
     assert.match(setup.data.otpauth, /^otpauth:\/\/totp\//);
+    enrolledSecret = setup.data.secret;
 
     const bad = await owner.json('POST', '/api/auth/2fa/activate', { code: '000000' }, { 'X-CSRF': csrf });
     assert.equal(bad.status, 400, 'wrong code must be refused');
@@ -294,9 +296,13 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
     const setup = await owner.json('POST', '/api/auth/2fa/setup', {}, { 'X-CSRF': csrf });
     assert.equal(setup.status, 409, '2FA already enabled');
 
-    const step2 = await fresh.json('POST', '/api/auth/2fa/verify', { challenge: step1.data.challenge, code: totp(csrfSecret) });
+    const step2 = await fresh.json('POST', '/api/auth/2fa/verify', {
+      challenge: step1.data.challenge,
+      code: totp(enrolledSecret),
+    });
     assert.equal(step2.status, 200, JSON.stringify(step2.data));
     assert.equal(step2.data.stage, 'ok');
+    assert.ok(fresh.cookies.has('adm_session'), 'verified session issued');
   });
 
   await t.test('create event with unguessable slug', async () => {
@@ -369,12 +375,12 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
     assert.equal(tok.status, 409);
     assert.equal(tok.data.error, 'NOT_STARTED');
 
-    // Re-using the one-time grant link from another viewer is refused.
-    const stranger = new Client();
-    const reuse = await stranger.req('GET', `/e/${event.slug}/grant/${grantToken}`);
+    // Re-using the one-time grant link from another viewer grants nothing.
+    const replayer = new Client();
+    const reuse = await replayer.req('GET', `/e/${event.slug}/grant/${grantToken}`);
     assert.equal(reuse.status, 302);
     assert.match(reuse.headers.get('location') || '', /grant=/);
-    const reuseTok = await stranger.json('GET', `/api/public/events/${event.slug}/watch-token`);
+    const reuseTok = await replayer.json('GET', `/api/public/events/${event.slug}/watch-token`);
     assert.equal(reuseTok.status, 403);
   });
 
@@ -462,20 +468,38 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
     assert.equal(q.quality, 'low');
   });
 
-  await t.test('revoking access kicks the viewer and blocks new tokens', async () => {
-    const audience = await (await owner.req('GET', `/api/admin/events/${event.id}/audience`)).json();
-    const ent = audience.entitlements.find((e) => e.viewerId === viewer.cookieHeader().match(/vid=([a-f0-9]+)/)?.[1]);
-    assert.ok(ent, 'entitlement listed for the viewer');
-
-    const rev = await owner.json('POST', `/api/admin/entitlements/${ent.id}/revoke`, { reason: 'test' }, { 'X-CSRF': csrf });
-    assert.equal(rev.status, 200, JSON.stringify(rev.data));
-
-    const tok = await viewer.json('GET', `/api/public/events/${event.slug}/watch-token`);
-    assert.equal(tok.status, 403);
-
-    // A second viewer who had access keeps it; we check a fresh grant path is still possible.
+  await t.test('revoking access kicks that viewer and blocks new tokens', async () => {
+    const victim = new Client();
     const gl = await owner.json('POST', `/api/admin/events/${event.id}/grant-link`, {}, { 'X-CSRF': csrf });
     assert.equal(gl.status, 200);
+    const redeem = await victim.req('GET', `/e/${event.slug}/grant/${gl.data.token}`);
+    assert.equal(redeem.status, 302);
+    assert.equal(redeem.headers.get('location'), `/e/${event.slug}?granted=1`);
+
+    const vtok = await victim.json('GET', `/api/public/events/${event.slug}/watch-token`);
+    assert.equal(vtok.status, 200, JSON.stringify(vtok.data));
+    const vws = openSocket(`${WS_BASE}/ws/watch?token=${vtok.data.token}`);
+    const hello = await vws.waitJson('hello');
+    assert.equal(hello.state, 'live');
+
+    const vid = victim.cookies.get('vid');
+    const audience = await (await owner.req('GET', `/api/admin/events/${event.id}/audience`)).json();
+    const ent = audience.entitlements.find((e) => e.viewerId === vid && !e.revokedAt);
+    assert.ok(ent, 'entitlement listed for the granted viewer');
+
+    const rev = await owner.json('POST', `/api/admin/entitlements/${ent.id}/revoke`, {}, { 'X-CSRF': csrf });
+    assert.equal(rev.status, 200, JSON.stringify(rev.data));
+
+    const kick = await vws.waitFor((j, b, closed) => closed, 4000);
+    assert.ok(kick, 'revoked viewer connection closed');
+    vws.close();
+
+    const tok = await victim.json('GET', `/api/public/events/${event.slug}/watch-token`);
+    assert.equal(tok.status, 403);
+
+    // The other paid viewer stays entitled and keeps receiving frames.
+    studio.ws.send(Buffer.concat([Buffer.from([0, 1]), Buffer.from('CHUNK-AFTER-REVOKE')]));
+    await viewer1.waitFor((j, b) => b.some((x) => x.toString() === 'CHUNK-AFTER-REVOKE'), 4000);
   });
 
   await t.test('ending the event terminates the viewer connection', async () => {
@@ -548,13 +572,16 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
     assert.equal(detail.event.status, 'ended');
   });
 
-  await t.test('webhook with a forged signature is rejected', async () => {
+  await t.test('razorpay webhook will not accept unverified calls', async () => {
     const res = await fetch(`${BASE}/api/webhooks/razorpay`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': 'deadbeef' },
       body: JSON.stringify({ event: 'payment.captured', payload: {} }),
     });
-    assert.ok(res.status >= 400 && res.status < 500, `expected 4xx, got ${res.status}`);
+    const data = await res.json();
+    // Without a configured webhook secret the route refuses (503); with one, a bad signature is 400.
+    assert.ok([400, 503].includes(res.status), `unexpected status ${res.status}`);
+    assert.ok(['WEBHOOK_NOT_CONFIGURED', 'INVALID_SIGNATURE'].includes(data.error), JSON.stringify(data));
   });
 
   await t.test('public viewer shell and admin shell are served as SPA routes', async () => {
@@ -563,12 +590,4 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
     const adminHtml = await (await fetch(`${BASE}/admin`)).text();
     assert.match(adminHtml, /<div id="root">/);
   });
-});
-
-// Captured during the login test so the verify call can sign with the real secret.
-let csrfSecret = '';
-test('capture TOTP secret is not needed when enrollment already verified', () => {
-  // The login test above re-signs with the enrolled secret via the module-level
-  // variable below; this placeholder keeps the suite self-documenting.
-  assert.equal(typeof csrfSecret, 'string');
 });
