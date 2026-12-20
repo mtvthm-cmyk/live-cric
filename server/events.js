@@ -550,6 +550,7 @@ publicRouter.get('/events/:slug/watch-token', (req, res) => {
   const vid = ensureViewerId(req, res);
   const ent = findActiveEntitlement(ev.id, vid);
   if (!ent) return res.status(403).json({ error: 'PAYMENT_REQUIRED' });
+  if (ev.status === 'ended') return res.status(409).json({ error: 'EVENT_ENDED' });
   if (ev.status === 'scheduled') return res.status(409).json({ error: 'NOT_STARTED' });
   const token = createWatchToken(ev.id, vid, ent.id);
   res.setHeader('Cache-Control', 'no-store');

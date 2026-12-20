@@ -498,7 +498,8 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
     assert.equal(tok.status, 403);
 
     // The other paid viewer stays entitled and keeps receiving frames.
-    studio.ws.send(Buffer.concat([Buffer.from([0, 1]), Buffer.from('CHUNK-AFTER-REVOKE')]));
+    // viewer1 pinned to the low rendition in the previous step, so publish on rendition index 1.
+    studio.ws.send(Buffer.concat([Buffer.from([1, 1]), Buffer.from('CHUNK-AFTER-REVOKE')]));
     await viewer1.waitFor((j, b) => b.some((x) => x.toString() === 'CHUNK-AFTER-REVOKE'), 4000);
   });
 
@@ -515,7 +516,8 @@ test('end-to-end: owner auth, paid access gate, live relay', async (t) => {
     assert.ok(pub.event.endedAt);
 
     const tok = await viewer.json('GET', `/api/public/events/${event.slug}/watch-token`);
-    assert.equal(tok.status, 403, 'no viewing after end/revocation');
+    assert.equal(tok.status, 409, 'no stream token after the event ended');
+    assert.equal(tok.data.error, 'EVENT_ENDED');
 
     const studioEnded = await studio.waitJson('ended');
     assert.ok(studioEnded);

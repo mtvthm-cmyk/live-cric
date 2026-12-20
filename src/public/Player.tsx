@@ -378,6 +378,12 @@ export function LivePlayer({ slug, onCount, onAccessLost }: PlayerProps) {
             onAccessLostRef.current();
             return;
           }
+          if (e.code === 'EVENT_ENDED') {
+            ended = true;
+            setServerState('ended');
+            setPhase('ended');
+            return;
+          }
           if (e.code === 'NOT_STARTED') {
             setServerState('scheduled');
             setPhase('connecting');
