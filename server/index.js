@@ -6,7 +6,7 @@ import { WebSocketServer } from 'ws';
 import { DATA_DIR, UPLOAD_DIR, db, audit } from './db.js';
 import { loadSession, authRouter } from './auth.js';
 import { adminRouter, publicRouter, registerSiteRoutes } from './events.js';
-import { razorpayWebhook } from './payments.js';
+import { razorpayWebhook, createOrder, verifyPayment } from './payments.js';
 import { attachStudio, attachWatch } from './studio.js';
 import { clientIp, parseCookies, sha256, randomHex } from './util.js';
 
@@ -88,6 +88,8 @@ app.use(loadSession);
 app.get('/api/health', (req, res) => res.json({ ok: true, time: Date.now() }));
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
+app.post('/api/public/events/:slug/order', (req, res, next) => createOrder(req, res).catch(next));
+app.post('/api/public/events/:slug/verify', (req, res, next) => verifyPayment(req, res).catch(next));
 app.use('/api/public', publicRouter);
 registerSiteRoutes(app);
 
