@@ -95,6 +95,12 @@ export function clientIp(req) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
+export function baseUrl(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || (req.secure ? 'https' : 'http');
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
 export function formatMoney(paise, currency = 'INR') {
   const value = (Number(paise) || 0) / 100;
   try {

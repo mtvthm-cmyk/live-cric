@@ -24,6 +24,7 @@ function defaults() {
     transactions: {},
     entitlements: {},
     grantLinks: {},
+    paymentLinks: {},
     audit: [],
   };
 }
