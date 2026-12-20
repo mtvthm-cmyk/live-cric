@@ -4,6 +4,10 @@ export function setCsrf(token: string | null) {
   csrfToken = token;
 }
 
+export function getCsrf() {
+  return csrfToken;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -37,6 +41,25 @@ export async function api<T = any>(path: string, opts: ApiOptions = {}): Promise
     const codeVal = (data && data.error) || `HTTP_${res.status}`;
     const msg = (data && data.message) || defaultMessage(codeVal);
     throw new ApiError(msg, res.status, String(codeVal));
+  }
+  return data as T;
+}
+
+export async function apiUpload<T = any>(path: string, file: Blob, name: string): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': file.type || 'application/octet-stream' };
+  if (csrfToken) headers['X-CSRF'] = csrfToken;
+  const sep = path.includes('?') ? '&' : '?';
+  const res = await fetch(`${path}${sep}name=${encodeURIComponent(name)}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: file,
+  });
+  const ct = res.headers.get('content-type') || '';
+  const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+  if (!res.ok) {
+    const codeVal = (data && data.error) || `HTTP_${res.status}`;
+    throw new ApiError((data && data.message) || defaultMessage(String(codeVal)), res.status, String(codeVal));
   }
   return data as T;
 }
