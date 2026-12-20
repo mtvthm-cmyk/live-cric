@@ -24,6 +24,7 @@ import {
   resetRoom,
 } from './studio.js';
 import { randomHex, randomToken, baseUrl, nowIso } from './util.js';
+import { requireAuth, requireMfa } from './auth.js';
 import { paymentsConfigured, createPaymentLink, adminTransactions, paymentLinkClaim } from './payments.js';
 
 const MAX_UPLOAD_MB = Math.max(5, Number(process.env.MAX_UPLOAD_MB) || 300);
@@ -120,6 +121,9 @@ function validateEventPayload(body, existing = null) {
 /* --------------------------------- admin -------------------------------- */
 
 export const adminRouter = express.Router();
+
+// Every admin route is owner-only and requires a fully MFA-verified session.
+adminRouter.use(requireAuth, requireMfa);
 
 adminRouter.get('/overview', (req, res) => {
   const events = Object.values(db.events);

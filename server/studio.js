@@ -4,8 +4,9 @@ import { verifyWatchToken, findActiveEntitlement } from './access.js';
 import { parseCookies, sha256 } from './util.js';
 import { SESSION_COOKIE } from './auth.js';
 
-const RING_MAX_CHUNKS = 90;
-const RING_MAX_BYTES = 4 * 1024 * 1024;
+const RING_MAX_CHUNKS = 24;
+const RING_MAX_BYTES = 2.5 * 1024 * 1024;
+const SNAPSHOT_CHUNKS = 8;
 const MAX_BUFFERED = 4 * 1024 * 1024; // slow-viewer cutoff to protect latency
 const RENDITIONS = ['high', 'low'];
 const ROOM_TTL_MS = 5 * 60 * 1000;
@@ -120,7 +121,9 @@ function sendRingSnapshot(ws, room, renditionId) {
   if (!r || !r.init) return false;
   send(ws, { t: 'reset', r: renditionId, mime: r.mime, seq: r.seq });
   sendBinary(ws, r.init);
-  for (const chunk of r.chunks) sendBinary(ws, chunk.data);
+  // Only the freshest chunks are replayed so a joining viewer starts at the live edge.
+  const fresh = r.chunks.slice(-SNAPSHOT_CHUNKS);
+  for (const chunk of fresh) sendBinary(ws, chunk.data);
   return true;
 }
 
@@ -306,7 +309,15 @@ export function attachStudio(ws, req, url) {
         r.bytes = 0;
         r.seq += 1;
         for (const [vws, v] of room.viewers) {
-          if (v.rendition === renditionId) sendRingSnapshot(vws, room, renditionId);
+          // If only one rendition is on air, move viewers onto it (unless HD/saver was pinned).
+          if (v.rendition === renditionId) {
+            sendRingSnapshot(vws, room, renditionId);
+            v.ready = true;
+          } else if (!room.renditions[v.rendition]?.init && !v.pinned) {
+            v.rendition = renditionId;
+            sendRingSnapshot(vws, room, renditionId);
+            v.ready = true;
+          }
         }
         return;
       }
